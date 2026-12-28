@@ -16,7 +16,38 @@ from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 from app.cache import Cache, get_cache
 
+import logging
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+logger = logging.getLogger(__name__)
+
 app = FastAPI()
+
+@app.exception_handler(IntegrityError)
+async def integrity_error(request: Request, exc: IntegrityError):
+    logger.warning("Integrity error: %s", exc.orig)
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "This conflicts with existing data"},
+    )
+
+@app.exception_handler(OperationalError)
+async def database_error(request: Request, exc: OperationalError):
+    logger.error("Database error", exc_info=exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database is unavailable"},
+    )
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    logger.error("Unhandled error", exc_info=exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
 
 @app.post("/users/{user_id}/subscribe")
 async def subscribe(
@@ -57,14 +88,6 @@ async def get_notifications(
         select(Notification).where(Notification.user_id == user_id)
     )
     return result.scalars().all()
-
-@app.exception_handler(Exception)
-async def show_errors(request: Request, exc: Exception):
-    traceback.print_exception(exc)
-    return JSONResponse(
-        status_code=500,
-        content={"error": type(exc).__name__, "detail": str(exc)},
-    )
 
 @app.post("/users")
 async def create_user(
