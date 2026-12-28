@@ -13,6 +13,9 @@ import traceback
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from fastapi.encoders import jsonable_encoder
+from app.cache import Cache, get_cache
+
 app = FastAPI()
 
 @app.post("/users/{user_id}/subscribe")
@@ -223,6 +226,7 @@ async def post_author(
 @app.post("/publishers", status_code=201)
 async def create_publisher(
     publisher: PublisherCreate,
+    cache: Cache = Depends(get_cache),
     db: AsyncSession = Depends(lib_db)
 ):
     
@@ -231,35 +235,33 @@ async def create_publisher(
         raise HTTPException(409, "Publisher already exists")
     
     new_publisher = Publisher(name=publisher.name)
+    
     db.add(new_publisher)
+    
     await db.commit()
+    await cache.delete("publishers:all")
     await db.refresh(new_publisher)
     return new_publisher
 
 @app.get("/publishers")
 async def get_publishers(
-    db: AsyncSession = Depends(lib_db)
+    db: AsyncSession = Depends(lib_db),
+    cache: Cache = Depends(get_cache),
 ):
-    
+    cached = await cache.get("publishers:all")
+    if cached is not None:
+        return cached
+
     result = await db.execute(select(Publisher).order_by(Publisher.id))
-    return result.scalars().all()
+    data = jsonable_encoder(result.scalars().all())
+    await cache.set("publishers:all", data)
+    return data
 
-@app.get("/publishers/{publisher_id}")
-async def get_publisher(
-    publisher_id: int, 
-    db: AsyncSession = Depends(lib_db)
-    ):
-    
-    publisher = await db.get(Publisher, publisher_id)
-    if not publisher:
-        raise HTTPException(404, "Publisher not found")
-    return publisher
-
-# update a publisher
 @app.put("/publishers/{publisher_id}")
 async def update_publisher(
     publisher_id: int,
     data: PublisherCreate,
+    cache: Cache = Depends(get_cache),
     db: AsyncSession = Depends(lib_db)
 ):
     
@@ -276,12 +278,14 @@ async def update_publisher(
 
     publisher.name = data.name
     await db.commit()
+    await cache.delete("publishers:all")
     await db.refresh(publisher)
     return publisher
 
 @app.delete("/publishers/{publisher_id}")
 async def delete_publisher(
     publisher_id: int,
+    cache: Cache = Depends(get_cache),
     db: AsyncSession = Depends(lib_db)
 ):
     
@@ -294,55 +298,9 @@ async def delete_publisher(
         update(Book).where(Book.publisher_id == publisher_id).values(publisher_id=None)
     )
     await db.delete(publisher)
+    await cache.delete("publishers:all")
     await db.commit()
     return {"message": "Publisher deleted"}
 
-# @app.put("/books/{book_id}")
-# async def update_book(
-#     book_id: int,
-#     book_data: BookPost,
-#     db: AsyncSession = Depends(lib_db)
-# ):
-#     result = await db.execute(
-#         select(Book).where(Book.id == book_id)
-#     )
-    
-#     book = result.scalar_one_or_none()
-    
-#     if book is None:
-#         raise HTTPException(
-#             status_code=404,
-#             detail="Book not found"
-#         )
-        
-#     book.name = book_data.name
-    
-#     await db.commit()
-#     await db.refresh(book)
-    
-#     return book
-
-# @app.delete("/books/{user_id}")
-# async def delete_book(
-#     book_id: int,
-#     db: AsyncSession = Depends(lib_db)
-# ):
-#     result = await db.execute(
-#         select(Book).where(Book.id==book_id)
-#     )
-#     book = result.scalar_one_or_none()
-    
-#     if book is None:
-#         raise HTTPException(
-#             status_code=404,
-#             detail="Book not found"
-#         )
-        
-#     await db.delete(book)
-#     await db.commit()
-    
-#     return {"message": "Book deleted successfully"}
-
-            
 
 
